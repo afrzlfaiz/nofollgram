@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hasil Analisis • Instagram Unfollower</title>
+  <link rel="stylesheet" href="results.css" />
+</head>
+<body>
+  <div class="page">
+    <header class="main-header">
+      <div class="brand-badge">
+        <span class="dot"></span>
+        <span>Instagram API • Local Browser Session</span>
+      </div>
+      <h1>Instagram Unfollower</h1>
+      <p class="subtitle">
+        Hasil analisis followers, following, unfollowers, fans, dan mutuals secara lokal.
+      </p>
+    </header>
+
+    <div id="emptyState" class="empty-state hidden">
+      <h2>Belum Ada Data Analisis</h2>
+      <p>Buka ikon ekstensi di toolbar browser, buka tab instagram.com, lalu jalankan analisis terlebih dahulu.</p>
+    </div>
+
+    <main id="resultsMain" class="hidden">
+      <div id="partialBanner" class="partial-banner hidden"></div>
+
+      <section id="profileCard" class="profile-card"></section>
+
+      <section id="statRow" class="stat-row"></section>
+
+      <nav id="tabsBar" class="tabs-bar" role="tablist"></nav>
+
+      <section class="toolbar">
+        <input
+          id="searchInput"
+          type="text"
+          class="search-input"
+          placeholder="Cari username atau nama lengkap..."
+          autocomplete="off"
+        />
+        <div class="export-actions">
+          <button id="exportCsvBtn" class="btn btn-export" type="button">Export CSV</button>
+          <button id="exportJsonBtn" class="btn btn-export" type="button">Export JSON</button>
+        </div>
+      </section>
+
+      <div id="resultCountCaption" class="count-caption"></div>
+
+      <section class="table-wrapper">
+        <table class="user-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Username</th>
+              <th>Nama Lengkap</th>
+              <th>User ID</th>
+              <th>Status</th>
+              <th>Profil</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+        <div id="noMatchState" class="no-match hidden">
+          Pencarian tidak ditemukan pada kategori ini.
+        </div>
+      </section>
+    </main>
+
+    <footer class="page-footer">
+      Instagram Unfollower • Semua data diproses dan disimpan lokal di browser Anda tanpa server eksternal.
+    </footer>
+  </div>
+
+  <script src="../config.js"></script>
+  <script src="../relationships.js"></script>
+  <script src="results.js"></script>
+</body>
+</html>

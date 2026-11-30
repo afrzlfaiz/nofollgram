@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Instagram Unfollower Analyzer</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="badge">
+        <span class="dot"></span>
+        <span>Same-Origin Local Session</span>
+      </div>
+      <h1>Instagram Unfollower</h1>
+      <p class="subtitle">Analisis langsung dari tab Instagram Anda (tanpa server &amp; tanpa Session ID).</p>
+    </header>
+
+    <section id="riskBox" class="risk-box hidden">
+      <div class="risk-title">Peringatan Keamanan &amp; Rate Limit</div>
+      <p class="risk-text">
+        Mengambil daftar followers/following secara otomatis dapat memicu pembatasan sementara (HTTP 429) atau verifikasi keamanan (checkpoint) pada akun Instagram Anda. Gunakan batas request konservatif dan hindari pemindaian berulang dalam waktu singkat.
+      </p>
+      <label class="checkbox-row">
+        <input type="checkbox" id="riskConfirmCheckbox" />
+        <span>Saya memahami risikonya dan ingin melanjutkan.</span>
+      </label>
+    </section>
+
+    <section class="form-section">
+      <label class="field-label" for="usernameInput">Username Target</label>
+      <input
+        id="usernameInput"
+        type="text"
+        placeholder="contoh: username_target (tanpa @)"
+        autocomplete="off"
+        spellcheck="false"
+      />
+
+      <div class="row-inline">
+        <div class="field-group">
+          <label class="field-label" for="maxReqInput">Maks Request / Sesi</label>
+          <input
+            id="maxReqInput"
+            type="number"
+            min="5"
+            max="300"
+            value="40"
+          />
+        </div>
+        <div class="hint-group">
+          <span class="hint-text">Jeda acak 1–3 detik/request. Default 40 untuk keamanan akun.</span>
+        </div>
+      </div>
+
+      <div class="button-row">
+        <button id="startBtn" class="btn btn-primary" type="button">Start</button>
+        <button id="resumeBtn" class="btn btn-secondary hidden" type="button">Resume</button>
+        <button id="stopBtn" class="btn btn-danger" type="button" disabled>Stop</button>
+      </div>
+    </section>
+
+    <section id="progressSection" class="progress-section hidden">
+      <div class="progress-header">
+        <span id="phaseLabel" class="phase-label">Siap</span>
+        <span id="percentLabel" class="percent-label">0%</span>
+      </div>
+      <div class="progress-track">
+        <div id="progressFill" class="progress-fill" style="width: 0%;"></div>
+      </div>
+
+      <div class="counts-grid">
+        <div class="count-card">
+          <span class="count-title">Following</span>
+          <span id="followingCount" class="count-value">0</span>
+        </div>
+        <div class="count-card">
+          <span class="count-title">Followers</span>
+          <span id="followersCount" class="count-value">0</span>
+        </div>
+        <div class="count-card">
+          <span class="count-title">Request Sesi</span>
+          <span id="sessionReqCount" class="count-value">0 / 40</span>
+        </div>
+      </div>
+
+      <p id="statusMessage" class="status-message"></p>
+    </section>
+
+    <div id="alertBox" class="alert-box hidden"></div>
+
+    <footer class="footer-actions">
+      <button id="openResultsBtn" class="btn btn-outline hidden" type="button">
+        Buka Halaman Hasil
+      </button>
+      <button id="resetBtn" class="btn btn-ghost hidden" type="button">
+        Hapus Progress
+      </button>
+    </footer>
+
+    <p class="legal-note">
+      Semua data diproses &amp; disimpan lokal di browser Anda.
+    </p>
+  </div>
+
+  <script src="../config.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
