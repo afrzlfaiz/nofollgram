@@ -17,6 +17,18 @@
       <p class="subtitle">Analisis langsung dari tab Instagram Anda (tanpa server &amp; tanpa Session ID).</p>
     </header>
 
+    <section id="pageGateBox" class="gate-box hidden">
+      <div class="gate-title">Halaman Instagram Diperlukan</div>
+      <p class="gate-text">
+        Ekstensi ini wajib dibuka saat tab aktif berada di <strong>https://www.instagram.com/</strong> agar token sesi Instagram dapat diambil otomatis.
+      </p>
+      <button id="openInstagramBtn" class="btn btn-primary" type="button">
+        Buka instagram.com
+      </button>
+    </section>
+
+    <div id="sessionStatusBox" class="session-pill hidden"></div>
+
     <section id="riskBox" class="risk-box hidden">
       <div class="risk-title">Peringatan Keamanan &amp; Rate Limit</div>
       <p class="risk-text">
@@ -28,7 +40,7 @@
       </label>
     </section>
 
-    <section class="form-section">
+    <section id="formSection" class="form-section">
       <label class="field-label" for="usernameInput">Username Target</label>
       <input
         id="usernameInput"

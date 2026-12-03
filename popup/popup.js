@@ -5,8 +5,12 @@
   const CFG = globalThis.IGUnfollowerConfig;
 
   const el = {
+    pageGateBox: document.getElementById("pageGateBox"),
+    openInstagramBtn: document.getElementById("openInstagramBtn"),
+    sessionStatusBox: document.getElementById("sessionStatusBox"),
     riskBox: document.getElementById("riskBox"),
     riskConfirmCheckbox: document.getElementById("riskConfirmCheckbox"),
+    formSection: document.getElementById("formSection"),
     usernameInput: document.getElementById("usernameInput"),
     maxReqInput: document.getElementById("maxReqInput"),
     startBtn: document.getElementById("startBtn"),
@@ -40,17 +44,27 @@
     el.alertBox.className = `alert-box ${type || "warning"}`;
   }
 
+  function showSessionPill(message, ok) {
+    if (!message) {
+      el.sessionStatusBox.textContent = "";
+      el.sessionStatusBox.className = "session-pill hidden";
+      return;
+    }
+    el.sessionStatusBox.textContent = message;
+    el.sessionStatusBox.className = `session-pill ${ok ? "ok" : "warn"}`;
+  }
+
   async function saveSettings() {
     await api.storage.local.set({ [CFG.STORAGE_KEYS.SETTINGS]: settings });
   }
 
-  async function getInstagramTab() {
-    const tabs = await api.tabs.query({ url: "*://www.instagram.com/*" });
-    if (!tabs || tabs.length === 0) {
-      return null;
-    }
-    const activeTab = tabs.find((t) => t.active);
-    return activeTab || tabs[0];
+  async function getActiveInstagramTab() {
+    const tabs = await api.tabs.query({
+      active: true,
+      currentWindow: true,
+      url: "*://www.instagram.com/*"
+    });
+    return tabs && tabs.length > 0 ? tabs[0] : null;
   }
 
   async function sendToInstagramTab(tabId, payload) {
@@ -58,7 +72,7 @@
       return await api.tabs.sendMessage(tabId, payload);
     } catch (_) {
       throw new Error(
-        "Content script belum aktif di tab Instagram. Silakan refresh/muat ulang tab instagram.com lalu coba lagi."
+        "Content script belum aktif di tab Instagram. Silakan refresh/muat ulang tab instagram.com lalu buka popup kembali."
       );
     }
   }
@@ -98,7 +112,49 @@
     return "Memproses";
   }
 
-  function renderState(state, runtimeRunning) {
+  function renderState(state, tabContext) {
+    const { onInstagramPage, reachable, isRunning: runtimeRunning, session } = tabContext;
+    const sessionReady = Boolean(onInstagramPage && reachable && session && session.loggedIn);
+
+    el.pageGateBox.classList.toggle("hidden", onInstagramPage);
+    el.formSection.classList.toggle("hidden", !onInstagramPage);
+
+    if (!onInstagramPage) {
+      el.riskBox.classList.add("hidden");
+      showSessionPill("", false);
+      el.startBtn.disabled = true;
+      el.resumeBtn.disabled = true;
+      el.stopBtn.disabled = true;
+
+      const followingLen = state && Array.isArray(state.following) ? state.following.length : 0;
+      const followersLen = state && Array.isArray(state.followers) ? state.followers.length : 0;
+      const hasPartialOrDone = Boolean(
+        state && (state.status === "completed" || followingLen > 0 || followersLen > 0)
+      );
+      el.progressSection.classList.add("hidden");
+      el.openResultsBtn.classList.toggle("hidden", !hasPartialOrDone);
+      el.resetBtn.classList.add("hidden");
+      showAlert("", "");
+      return;
+    }
+
+    if (!reachable) {
+      showSessionPill(
+        "Tab Instagram perlu di-refresh (F5 / Cmd+R) agar token sesi dapat diambil otomatis.",
+        false
+      );
+    } else if (!session || !session.loggedIn) {
+      showSessionPill(
+        "Sesi login Instagram tidak terdeteksi di tab ini. Silakan login terlebih dahulu.",
+        false
+      );
+    } else {
+      const parts = ["Token sesi IG aktif"];
+      if (session.dsUserId) parts.push(`ID: ${session.dsUserId}`);
+      if (session.hasCsrf) parts.push("CSRF siap");
+      showSessionPill(parts.join(" • "), true);
+    }
+
     const canProceedRisk = settings.disclaimerAccepted || el.riskConfirmCheckbox.checked;
     el.riskBox.classList.toggle("hidden", settings.disclaimerAccepted);
 
@@ -108,7 +164,7 @@
       el.openResultsBtn.classList.add("hidden");
       el.resetBtn.classList.add("hidden");
       el.stopBtn.disabled = true;
-      el.startBtn.disabled = !canProceedRisk;
+      el.startBtn.disabled = !canProceedRisk || !sessionReady;
       return;
     }
 
@@ -139,10 +195,10 @@
     el.sessionReqCount.textContent = `${state.requestsThisSession || 0} / ${state.maxRequestsPerSession || settings.maxRequestsPerSession}`;
     el.statusMessage.textContent = state.statusMessage || "";
 
-    el.startBtn.disabled = actuallyRunning || !canProceedRisk;
+    el.startBtn.disabled = actuallyRunning || !canProceedRisk || !sessionReady;
     el.stopBtn.disabled = !actuallyRunning;
     el.resumeBtn.classList.toggle("hidden", !isResumable);
-    el.resumeBtn.disabled = actuallyRunning || !canProceedRisk;
+    el.resumeBtn.disabled = actuallyRunning || !canProceedRisk || !sessionReady;
 
     const hasPartialOrDone =
       state.status === "completed" || followingLen > 0 || followersLen > 0;
@@ -168,10 +224,29 @@
     }
   }
 
+  async function inspectActiveInstagramContext() {
+    const tab = await getActiveInstagramTab();
+    if (!tab) {
+      return { onInstagramPage: false, reachable: false, isRunning: false, session: null, tab: null };
+    }
+    try {
+      const resp = await api.tabs.sendMessage(tab.id, { type: "GET_RUNTIME_STATUS" });
+      return {
+        onInstagramPage: true,
+        reachable: Boolean(resp && resp.ok),
+        isRunning: Boolean(resp && resp.isRunning),
+        session: (resp && resp.session) || null,
+        tab
+      };
+    } catch (_) {
+      return { onInstagramPage: true, reachable: false, isRunning: false, session: null, tab };
+    }
+  }
+
   async function refreshFromStorage() {
-    const data = await api.storage.local.get([
-      CFG.STORAGE_KEYS.SETTINGS,
-      CFG.STORAGE_KEYS.CRAWL_STATE
+    const [data, tabContext] = await Promise.all([
+      api.storage.local.get([CFG.STORAGE_KEYS.SETTINGS, CFG.STORAGE_KEYS.CRAWL_STATE]),
+      inspectActiveInstagramContext()
     ]);
 
     if (data[CFG.STORAGE_KEYS.SETTINGS]) {
@@ -180,21 +255,7 @@
     el.maxReqInput.value = String(settings.maxRequestsPerSession);
 
     const state = data[CFG.STORAGE_KEYS.CRAWL_STATE] || null;
-    let runtimeRunning = false;
-
-    if (state && state.status === "running") {
-      const tab = await getInstagramTab();
-      if (tab) {
-        try {
-          const resp = await api.tabs.sendMessage(tab.id, { type: "GET_RUNTIME_STATUS" });
-          runtimeRunning = Boolean(resp && resp.isRunning);
-        } catch (_) {
-          runtimeRunning = false;
-        }
-      }
-    }
-
-    renderState(state, runtimeRunning);
+    renderState(state, tabContext);
   }
 
   async function ensureConfirmed() {
@@ -222,6 +283,11 @@
     return clamped;
   }
 
+  el.openInstagramBtn.addEventListener("click", async () => {
+    await api.tabs.create({ url: `${CFG.BASE_URL}/` });
+    window.close();
+  });
+
   el.riskConfirmCheckbox.addEventListener("change", () => {
     refreshFromStorage();
   });
@@ -247,12 +313,9 @@
     settings.maxRequestsPerSession = readMaxRequests();
     await saveSettings();
 
-    const tab = await getInstagramTab();
+    const tab = await getActiveInstagramTab();
     if (!tab) {
-      showAlert(
-        "Tidak ada tab https://www.instagram.com/ yang terbuka. Buka Instagram, pastikan sudah login, lalu coba lagi.",
-        "error"
-      );
+      await refreshFromStorage();
       return;
     }
 
@@ -278,12 +341,9 @@
     settings.maxRequestsPerSession = readMaxRequests();
     await saveSettings();
 
-    const tab = await getInstagramTab();
+    const tab = await getActiveInstagramTab();
     if (!tab) {
-      showAlert(
-        "Buka tab https://www.instagram.com/ terlebih dahulu dan pastikan Anda masih login.",
-        "error"
-      );
+      await refreshFromStorage();
       return;
     }
 
@@ -304,9 +364,9 @@
   });
 
   el.stopBtn.addEventListener("click", async () => {
-    const tab = await getInstagramTab();
+    const tab = await getActiveInstagramTab();
     if (!tab) {
-      showAlert("Tab Instagram tidak ditemukan.", "error");
+      await refreshFromStorage();
       return;
     }
     try {
@@ -331,9 +391,7 @@
 
   api.storage.onChanged.addListener((changes, areaName) => {
     if (areaName === "local" && changes[CFG.STORAGE_KEYS.CRAWL_STATE]) {
-      const nextState = changes[CFG.STORAGE_KEYS.CRAWL_STATE].newValue || null;
-      const runtimeRunning = Boolean(nextState && nextState.status === "running");
-      renderState(nextState, runtimeRunning);
+      refreshFromStorage();
     }
   });
 

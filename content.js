@@ -65,15 +65,16 @@
     };
   }
 
-  function readCsrfToken() {
+  let latestWwwClaim = "";
+
+  function readCookieValue(name) {
     try {
       const cookies = document.cookie ? document.cookie.split(";") : [];
       for (const part of cookies) {
         const trimmed = part.trim();
         const eqIdx = trimmed.indexOf("=");
         if (eqIdx === -1) continue;
-        const name = trimmed.slice(0, eqIdx).trim();
-        if (name === "csrftoken") {
+        if (trimmed.slice(0, eqIdx).trim() === name) {
           return decodeURIComponent(trimmed.slice(eqIdx + 1).trim());
         }
       }
@@ -83,13 +84,207 @@
     return "";
   }
 
-  function buildHeaders() {
+  function readTokenFromScripts(patterns) {
+    try {
+      const scripts = document.querySelectorAll("script");
+      for (const s of scripts) {
+        const txt = s.textContent || "";
+        if (!txt) continue;
+        for (const re of patterns) {
+          const m = txt.match(re);
+          if (m && m[1]) {
+            return m[1];
+          }
+        }
+      }
+    } catch (_) {
+      // Abaikan jika gagal membaca inline script
+    }
+    return "";
+  }
+
+  function readSessionTokens() {
+    const csrfToken =
+      readCookieValue("csrftoken") ||
+      readTokenFromScripts([/"csrf_token"\s*:\s*"([^"]+)"/, /"raw_csrf_token"\s*:\s*"([^"]+)"/]);
+
+    const dsUserId =
+      readCookieValue("ds_user_id") ||
+      readTokenFromScripts([/"viewerId"\s*:\s*"(\d+)"/, /"actorID"\s*:\s*"(\d+)"/]);
+
+    let wwwClaim = latestWwwClaim;
+    if (!wwwClaim) {
+      try {
+        wwwClaim = window.sessionStorage ? window.sessionStorage.getItem("www-claim-v2") || "" : "";
+      } catch (_) {
+        wwwClaim = "";
+      }
+    }
+
+    return { csrfToken, dsUserId, wwwClaim };
+  }
+
+  function getSessionSummary() {
+    const onLoginPage = isUserOnLoginPage();
+    const tokens = readSessionTokens();
+    const hasCsrf = Boolean(tokens.csrfToken);
+    const hasDsUserId = Boolean(tokens.dsUserId);
+    const loggedIn = !onLoginPage && (hasDsUserId || hasCsrf);
+    return {
+      loggedIn,
+      onLoginPage,
+      dsUserId: tokens.dsUserId,
+      hasCsrf,
+      hasClaim: Boolean(tokens.wwwClaim)
+    };
+  }
+
+  function buildHeaders(includeSessionTokens = true) {
     const headers = { ...CFG.HEADERS };
-    const csrf = readCsrfToken();
-    if (csrf) {
-      headers["x-csrftoken"] = csrf;
+    if (includeSessionTokens) {
+      const tokens = readSessionTokens();
+      if (tokens.csrfToken) {
+        headers["x-csrftoken"] = tokens.csrfToken;
+      }
+      if (tokens.wwwClaim) {
+        headers["x-ig-www-claim"] = tokens.wwwClaim;
+      }
     }
     return headers;
+  }
+
+  function computeJazoest(fbDtsg) {
+    if (!fbDtsg) return "";
+    let sum = 0;
+    for (let i = 0; i < fbDtsg.length; i += 1) {
+      sum += fbDtsg.charCodeAt(i);
+    }
+    return `2${sum}`;
+  }
+
+  function matchFirstGroup(text, patterns) {
+    for (const re of patterns) {
+      const m = text.match(re);
+      if (m && m[1]) {
+        return m[1];
+      }
+    }
+    return "";
+  }
+
+  function extractCometParamsFromText(text, target) {
+    if (!text) return;
+    if (!target.lsd) {
+      target.lsd = matchFirstGroup(text, [
+        /"LSD"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/,
+        /"lsd"\s*:\s*"([^"]+)"/
+      ]);
+    }
+    if (!target.fbDtsg) {
+      target.fbDtsg = matchFirstGroup(text, [
+        /"DTSGInitData"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/,
+        /"DTSGInitialData"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"/,
+        /"fb_dtsg"\s*:\s*"([^"]+)"/
+      ]);
+    }
+    if (!target.jazoest) {
+      target.jazoest = matchFirstGroup(text, [/"jazoest"\s*:\s*"(\d+)"/]);
+    }
+    if (!target.routingNamespace) {
+      target.routingNamespace = matchFirstGroup(text, [
+        /"routing_namespace"\s*:\s*"([^"]+)"/,
+        /\b(igx_www\$[a-zA-Z0-9_]+\$[a-f0-9]+)\b/
+      ]);
+    }
+    if (!target.rev) {
+      target.rev = matchFirstGroup(text, [
+        /"client_revision"\s*:\s*(\d+)/,
+        /"__spin_r"\s*:\s*(\d+)/,
+        /"server_revision"\s*:\s*(\d+)/
+      ]);
+    }
+    if (!target.spinB) {
+      target.spinB = matchFirstGroup(text, [/"__spin_b"\s*:\s*"([^"]+)"/]);
+    }
+    if (!target.spinT) {
+      target.spinT = matchFirstGroup(text, [/"__spin_t"\s*:\s*(\d+)/]);
+    }
+    if (!target.hsi) {
+      target.hsi = matchFirstGroup(text, [/"hsi"\s*:\s*"(\d+)"/]);
+    }
+    if (!target.hs) {
+      target.hs = matchFirstGroup(text, [/"haste_session"\s*:\s*"([^"]+)"/]);
+    }
+  }
+
+  function readCometParamsFromDom() {
+    const params = {
+      lsd: "",
+      fbDtsg: "",
+      jazoest: "",
+      routingNamespace: "",
+      rev: "",
+      spinB: "",
+      spinT: "",
+      hsi: "",
+      hs: ""
+    };
+
+    try {
+      const lsdInput = document.querySelector('input[name="lsd"]');
+      if (lsdInput && lsdInput.value) params.lsd = lsdInput.value;
+
+      const dtsgInput = document.querySelector('input[name="fb_dtsg"]');
+      if (dtsgInput && dtsgInput.value) params.fbDtsg = dtsgInput.value;
+
+      const jazoestInput = document.querySelector('input[name="jazoest"]');
+      if (jazoestInput && jazoestInput.value) params.jazoest = jazoestInput.value;
+
+      const scripts = document.querySelectorAll("script");
+      for (const s of scripts) {
+        const txt = s.textContent || "";
+        if (!txt) continue;
+        extractCometParamsFromText(txt, params);
+        if (params.lsd && params.fbDtsg && params.rev) {
+          break;
+        }
+      }
+    } catch (_) {
+      // Abaikan jika gagal membaca elemen DOM
+    }
+
+    if (!params.jazoest && params.fbDtsg) {
+      params.jazoest = computeJazoest(params.fbDtsg);
+    }
+    return params;
+  }
+
+  async function getCometParams(state) {
+    const params = readCometParamsFromDom();
+    if (params.lsd && params.fbDtsg) {
+      return params;
+    }
+
+    // Jika token Comet belum ditemukan di DOM (mis. setelah navigasi SPA), muat halaman awal IG
+    try {
+      const resp = await fetchWithTimeout(`${CFG.BASE_URL}/`, state, {
+        method: "GET",
+        credentials: "include"
+      });
+      if (resp.ok) {
+        const html = await resp.text();
+        extractCometParamsFromText(html, params);
+      }
+    } catch (err) {
+      if (err instanceof CrawlControlError) {
+        throw err;
+      }
+    }
+
+    if (!params.jazoest && params.fbDtsg) {
+      params.jazoest = computeJazoest(params.fbDtsg);
+    }
+    return params;
   }
 
   function isUserOnLoginPage() {
@@ -153,8 +348,48 @@
     await storageSet(CFG.STORAGE_KEYS.CRAWL_STATE, state);
   }
 
+  async function fetchWithTimeout(url, state, fetchOptions) {
+    if (stopRequested) {
+      throw new CrawlControlError("STOPPED", "Proses dihentikan oleh pengguna.");
+    }
+    if (state.requestsThisSession >= state.maxRequestsPerSession) {
+      throw new CrawlControlError(
+        "SESSION_LIMIT",
+        `Batas maksimal ${state.maxRequestsPerSession} request per sesi tercapai. Klik Lanjutkan untuk meneruskan dari halaman terakhir.`
+      );
+    }
+
+    state.requestsThisSession += 1;
+    state.requestsUsedTotal += 1;
+
+    activeFetchController = new AbortController();
+    const timeoutId = setTimeout(() => {
+      if (activeFetchController) {
+        activeFetchController.abort("TIMEOUT");
+      }
+    }, CFG.RATE_LIMIT.REQUEST_TIMEOUT_MS);
+
+    try {
+      return await fetch(url, {
+        ...fetchOptions,
+        signal: activeFetchController.signal
+      });
+    } finally {
+      clearTimeout(timeoutId);
+      activeFetchController = null;
+    }
+  }
+
   async function fetchInstagramJson(url, state, options = {}) {
-    const { targetProfile = null, suppressAuthThrow = false } = options;
+    const {
+      targetProfile = null,
+      suppressAuthThrow = false,
+      credentialsMode = "include",
+      method = "GET",
+      body = undefined,
+      headers = null,
+      stripXssiPrefix = false
+    } = options;
     const max429Retries = CFG.RATE_LIMIT.MAX_RETRIES_429;
     const maxTransientRetries = CFG.RATE_LIMIT.MAX_RETRIES_TRANSIENT;
 
@@ -162,39 +397,21 @@
     let attemptTransient = 0;
 
     while (true) {
-      if (stopRequested) {
-        throw new CrawlControlError("STOPPED", "Proses dihentikan oleh pengguna.");
-      }
-
-      if (state.requestsThisSession >= state.maxRequestsPerSession) {
-        throw new CrawlControlError(
-          "SESSION_LIMIT",
-          `Batas maksimal ${state.maxRequestsPerSession} request per sesi tercapai. Klik Lanjutkan untuk meneruskan dari halaman terakhir.`
-        );
-      }
-
-      state.requestsThisSession += 1;
-      state.requestsUsedTotal += 1;
-
-      activeFetchController = new AbortController();
-      const timeoutId = setTimeout(() => {
-        if (activeFetchController) {
-          activeFetchController.abort("TIMEOUT");
-        }
-      }, CFG.RATE_LIMIT.REQUEST_TIMEOUT_MS);
-
       let resp;
       try {
-        resp = await fetch(url, {
-          method: "GET",
-          credentials: "include",
-          headers: buildHeaders(),
-          signal: activeFetchController.signal
-        });
+        const fetchOptions = {
+          method,
+          credentials: credentialsMode,
+          headers: headers || buildHeaders(credentialsMode !== "omit")
+        };
+        if (body !== undefined) {
+          fetchOptions.body = body;
+        }
+        resp = await fetchWithTimeout(url, state, fetchOptions);
       } catch (err) {
-        clearTimeout(timeoutId);
-        activeFetchController = null;
-
+        if (err instanceof CrawlControlError) {
+          throw err;
+        }
         if (stopRequested) {
           throw new CrawlControlError("STOPPED", "Proses dihentikan oleh pengguna.");
         }
@@ -214,8 +431,12 @@
         );
       }
 
-      clearTimeout(timeoutId);
-      activeFetchController = null;
+      if (credentialsMode !== "omit") {
+        const nextClaim = resp.headers && resp.headers.get("x-ig-set-www-claim");
+        if (nextClaim) {
+          latestWwwClaim = nextClaim;
+        }
+      }
 
       if (resp.redirected && resp.url) {
         if (resp.url.includes("/accounts/login")) {
@@ -233,10 +454,13 @@
       }
 
       const rawText = await resp.text();
+      const parseSource = stripXssiPrefix
+        ? rawText.replace(/^for\s*\(\s*;\s*;\s*\)\s*;/, "")
+        : rawText;
       let parsed = null;
       let jsonValid = false;
       try {
-        parsed = JSON.parse(rawText);
+        parsed = JSON.parse(parseSource);
         jsonValid = parsed !== null && typeof parsed === "object";
       } catch (_) {
         jsonValid = false;
@@ -352,77 +576,130 @@
     }
   }
 
+  function buildProfileFromUserObj(u, fallbackUsername, followerCount = 0, followingCount = 0) {
+    const uid = String((u && (u.pk || u.id)) || "");
+    if (!uid || !CFG.VALIDATION.USER_ID_RE.test(uid)) {
+      return null;
+    }
+    return {
+      id: uid,
+      username: String(u.username || fallbackUsername),
+      full_name: String(u.full_name || ""),
+      profile_pic_url: String(u.profile_pic_url || ""),
+      is_private: Boolean(u.is_private),
+      is_verified: Boolean(u.is_verified),
+      follower_count: followerCount >= 0 ? followerCount : 0,
+      following_count: followingCount >= 0 ? followingCount : 0
+    };
+  }
+
+  function extractFullNameFromRouteTitle(title, username) {
+    const raw = String(title || "");
+    if (!raw) return "";
+    const escaped = username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = raw.match(new RegExp(`^(.*?)\\s*\\(@${escaped}\\)`, "i"));
+    return m && m[1] ? m[1].trim() : "";
+  }
+
   async function resolveProfile(username, state) {
     const clean = normalizeUsername(username);
     state.statusMessage = `Mencari profil @${clean}...`;
     await persistState(state);
 
-    // Strategy 1: Topsearch API
-    try {
-      const searchUrl = `${CFG.ENDPOINTS.TOPSEARCH}?query=${encodeURIComponent(clean)}`;
-      const data = await fetchInstagramJson(searchUrl, state, { suppressAuthThrow: true });
+    const comet = await getCometParams(state);
+    const routePath = `/${clean}/`;
+    const body = new URLSearchParams({
+      "route_urls[0]": routePath,
+      __d: "www",
+      __user: "0",
+      __a: "1",
+      __comet_req: "7",
+      __crn: "comet.igweb.PolarisProfilePostsTabRoute"
+    });
+    if (comet.routingNamespace) body.set("routing_namespace", comet.routingNamespace);
+    if (comet.lsd) body.set("lsd", comet.lsd);
+    if (comet.fbDtsg) body.set("fb_dtsg", comet.fbDtsg);
+    if (comet.jazoest) body.set("jazoest", comet.jazoest);
+    if (comet.rev) {
+      body.set("__rev", comet.rev);
+      body.set("__spin_r", comet.rev);
+    }
+    if (comet.spinB) body.set("__spin_b", comet.spinB);
+    if (comet.spinT) body.set("__spin_t", comet.spinT);
+    if (comet.hsi) body.set("__hsi", comet.hsi);
+    if (comet.hs) body.set("__hs", comet.hs);
 
-      if (Array.isArray(data.users)) {
-        for (const item of data.users) {
-          const u = item && item.user ? item.user : null;
-          if (u && String(u.username || "").toLowerCase() === clean) {
-            const uid = String(u.pk || u.id || "");
-            if (uid && CFG.VALIDATION.USER_ID_RE.test(uid)) {
-              return {
-                id: uid,
-                username: String(u.username || clean),
-                full_name: String(u.full_name || ""),
-                profile_pic_url: String(u.profile_pic_url || ""),
-                is_private: Boolean(u.is_private),
-                is_verified: Boolean(u.is_verified),
-                follower_count: 0,
-                following_count: 0
-              };
-            }
-          }
-        }
-      }
-    } catch (err) {
-      // Hentikan segera jika error fatal (auth, checkpoint, 429, stop, limit)
-      if (
-        err instanceof CrawlControlError &&
-        ["STOPPED", "SESSION_LIMIT", "AUTH_REQUIRED", "CHECKPOINT", "RATE_LIMIT"].includes(err.code)
-      ) {
-        throw err;
-      }
+    const headers = { ...CFG.COMET_HEADERS };
+    if (comet.lsd) {
+      headers["x-fb-lsd"] = comet.lsd;
     }
 
-    // Jeda acak sebelum fallback ke web_profile_info
-    await interruptibleSleep(randomDelayMs());
+    const data = await fetchInstagramJson(CFG.ENDPOINTS.BULK_ROUTE_DEFINITIONS, state, {
+      method: "POST",
+      headers,
+      body: body.toString(),
+      stripXssiPrefix: true
+    });
 
-    // Strategy 2: Fallback web_profile_info
-    const profileUrl = `${CFG.ENDPOINTS.WEB_PROFILE_INFO}?username=${encodeURIComponent(clean)}`;
-    const data = await fetchInstagramJson(profileUrl, state);
-    const user = data && data.data && data.data.user ? data.data.user : null;
+    if (data.error) {
+      const errMsg =
+        data.errorDescription ||
+        data.errorSummary ||
+        "Instagram mengembalikan error pada bulk-route-definitions.";
+      throw new CrawlControlError("BAD_RESPONSE", errMsg);
+    }
 
-    if (!user || !user.id) {
+    const payloads = data && data.payload && data.payload.payloads;
+    const matchedKey = payloads
+      ? Object.keys(payloads).find((k) => k.toLowerCase() === routePath)
+      : null;
+    const entry = matchedKey ? payloads[matchedKey] : null;
+    if (!entry || entry.error) {
       throw new CrawlControlError("NOT_FOUND", `Akun Instagram @${clean} tidak ditemukan.`);
     }
 
-    const followerCountRaw =
-      (user.edge_followed_by && Number(user.edge_followed_by.count)) ||
-      Number(user.follower_count) ||
-      0;
-    const followingCountRaw =
-      (user.edge_follow && Number(user.edge_follow.count)) ||
-      Number(user.following_count) ||
-      0;
+    const result = entry.result;
+    const exportsObj = result && result.exports;
+    const isProfileRoute =
+      exportsObj &&
+      (exportsObj.tracePolicy === "polaris.profilePage" ||
+        exportsObj.canonicalRouteName === "comet.igweb.PolarisProfilePostsTabRoute");
 
-    return {
-      id: validateUserId(user.id),
-      username: String(user.username || clean),
-      full_name: String(user.full_name || ""),
-      profile_pic_url: String(user.profile_pic_url || ""),
-      is_private: Boolean(user.is_private),
-      is_verified: Boolean(user.is_verified),
-      follower_count: followerCountRaw >= 0 ? followerCountRaw : 0,
-      following_count: followingCountRaw >= 0 ? followingCountRaw : 0
-    };
+    if (!result || result.type !== "route_definition" || !isProfileRoute) {
+      throw new CrawlControlError("NOT_FOUND", `Akun Instagram @${clean} tidak ditemukan.`);
+    }
+
+    const rootProps = exportsObj.rootView && exportsObj.rootView.props;
+    const hostProps = exportsObj.hostableView && exportsObj.hostableView.props;
+    const rawUserId =
+      (rootProps && rootProps.id) ||
+      (hostProps && hostProps.id) ||
+      (rootProps &&
+        rootProps.page_logging &&
+        rootProps.page_logging.params &&
+        rootProps.page_logging.params.profile_id) ||
+      "";
+
+    const routeInfo = Array.isArray(result.route_match_infos) ? result.route_match_infos[0] : null;
+    const resolvedUsername =
+      (routeInfo && routeInfo.instanceParams && routeInfo.instanceParams.username) || clean;
+    const fullName = extractFullNameFromRouteTitle(
+      exportsObj.meta && exportsObj.meta.title,
+      resolvedUsername
+    );
+
+    const profile = buildProfileFromUserObj(
+      {
+        id: rawUserId,
+        username: resolvedUsername,
+        full_name: fullName
+      },
+      clean
+    );
+    if (!profile) {
+      throw new CrawlControlError("NOT_FOUND", `Akun Instagram @${clean} tidak ditemukan.`);
+    }
+    return profile;
   }
 
   async function fetchListPhase(which, state) {
@@ -525,10 +802,13 @@
     stopRequested = false;
 
     try {
-      if (isUserOnLoginPage()) {
+      const session = getSessionSummary();
+      if (!session.loggedIn) {
         throw new CrawlControlError(
           "AUTH_REQUIRED",
-          "Anda sedang berada di halaman login Instagram. Silakan login terlebih dahulu."
+          session.onLoginPage
+            ? "Anda sedang berada di halaman login Instagram. Silakan login terlebih dahulu."
+            : "Token sesi Instagram aktif tidak ditemukan di tab ini. Pastikan Anda sudah login di instagram.com lalu muat ulang halaman."
         );
       }
 
@@ -630,7 +910,7 @@
     }
 
     if (message.type === "GET_RUNTIME_STATUS") {
-      sendResponse({ ok: true, isRunning });
+      sendResponse({ ok: true, isRunning, session: getSessionSummary() });
       return false;
     }
 

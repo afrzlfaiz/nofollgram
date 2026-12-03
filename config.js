@@ -5,8 +5,7 @@
     BASE_URL: "https://www.instagram.com",
 
     ENDPOINTS: {
-      TOPSEARCH: "https://www.instagram.com/api/v1/web/search/topsearch/",
-      WEB_PROFILE_INFO: "https://www.instagram.com/api/v1/users/web_profile_info/",
+      BULK_ROUTE_DEFINITIONS: "https://www.instagram.com/ajax/bulk-route-definitions/",
       FRIENDSHIPS: "https://www.instagram.com/api/v1/friendships/{userId}/{which}/",
       PROFILE_WEB: "https://www.instagram.com/{username}/"
     },
@@ -22,8 +21,15 @@
       "x-requested-with": "XMLHttpRequest"
     },
 
+    COMET_HEADERS: {
+      accept: "*/*",
+      "content-type": "application/x-www-form-urlencoded",
+      "x-asbd-id": "359341",
+      "x-ig-d": "www"
+    },
+
     COUNT: {
-      followers: 50,
+      followers: 200,
       following: 200
     },
 
